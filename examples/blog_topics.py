@@ -1,0 +1,94 @@
+"""
+Generate topics from a sample of blog posts stored in a SQLite database.
+
+Usage:
+    python blog_topics.py --db path/to/your.db --api-key sk-... [options]
+"""
+
+import argparse
+import sqlite3
+
+from topicgpt.TopicGPT import TopicGPT
+
+
+def load_feed_items(db_path: str, limit: int, min_content_length: int) -> list[str]:
+    """
+    Load a sample of feed items from the database.
+
+    Combines title and content into a single document string.
+    Filters out items with missing or very short content.
+    """
+    query = """
+        SELECT title, content
+        FROM feed_items
+        WHERE content IS NOT NULL
+          AND LENGTH(content) >= :min_len
+        ORDER BY RANDOM()
+        LIMIT :limit
+    """
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(query, {"min_len": min_content_length, "limit": limit}).fetchall()
+
+    if not rows:
+        raise ValueError(f"No feed items found in {db_path} matching the filter criteria.")
+
+    # Combine title + content so the model sees both signals
+    corpus = [f"{title}\n\n{content}" for title, content in rows]
+    print(f"Loaded {len(corpus)} documents from {db_path}.")
+    return corpus
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run TopicGPT on a sample of blog posts.")
+    parser.add_argument("--db", required=True, help="Path to the SQLite database file.")
+    parser.add_argument("--api-key", required=True, help="OpenAI API key.")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=2000,
+        help="Number of feed items to sample (default: 2000). Minimum recommended: 1000.",
+    )
+    parser.add_argument(
+        "--n-topics",
+        type=int,
+        default=None,
+        help="Number of topics to find. Omit to let HDBSCAN decide automatically.",
+    )
+    parser.add_argument(
+        "--min-content-length",
+        type=int,
+        default=100,
+        help="Minimum character length of content to include (default: 100).",
+    )
+    parser.add_argument(
+        "--save-embeddings",
+        action="store_true",
+        help="Save computed embeddings to disk for reuse.",
+    )
+    parser.add_argument(
+        "--use-saved-embeddings",
+        action="store_true",
+        help="Load embeddings from disk instead of recomputing them.",
+    )
+    args = parser.parse_args()
+
+    corpus = load_feed_items(args.db, args.limit, args.min_content_length)
+
+    tm = TopicGPT(
+        api_key=args.api_key,
+        n_topics=args.n_topics,
+        use_saved_embeddings=args.use_saved_embeddings,
+    )
+
+    tm.fit(corpus)
+
+    if args.save_embeddings:
+        tm.save_embeddings()
+        print("Embeddings saved to SavedEmbeddings/embeddings.pkl")
+
+    print("\n--- Discovered Topics ---")
+    tm.print_topics()
+
+
+if __name__ == "__main__":
+    main()

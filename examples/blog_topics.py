@@ -103,11 +103,17 @@ def main():
         path_saved_embeddings=args.path_saved_embeddings,
     )
 
-    tm.fit(corpus)
-
-    if args.save_embeddings:
-        tm.save_embeddings()
-        print("Embeddings saved to SavedEmbeddings/embeddings.pkl")
+    try:
+        tm.fit(corpus)
+    except Exception as e:
+        print(f"Unhandled error during TopicGPT.fit: {e}")
+        raise e
+    finally:
+        # Always attempt to save embeddings to prevent
+        # having to reembbed on unrelated failures
+        if args.save_embeddings:
+            tm.save_embeddings()
+            print("Embeddings saved to SavedEmbeddings/embeddings.pkl")
 
     print("\n--- Discovered Topics ---")
     tm.print_topics()

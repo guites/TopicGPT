@@ -7,6 +7,7 @@ Usage:
 
 import argparse
 import sqlite3
+import random
 
 from topicgpt.TopicGPT import TopicGPT
 
@@ -18,23 +19,40 @@ def load_feed_items(db_path: str, limit: int, min_content_length: int) -> list[s
     Combines title and content into a single document string.
     Filters out items with missing or very short content.
     """
-    query = """
+    random.seed(42)
+    random_prep = """
+        SELECT id FROM feed_items WHERE content IS NOT NULL AND LENGTH(content) >= :min_len
+    """
+
+
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(random_prep, {"min_len": min_content_length}).fetchall()
+    if not rows:
+        raise ValueError(f"No feed item ids found in {db_path} matching the filter criteria.")
+    ids = [row[0] for row in rows]
+
+    random_ids = random.sample(ids, limit)
+    placeholders = ', '.join(['?'] * len(random_ids))
+
+    query = f"""
         SELECT title, content
         FROM feed_items
-        WHERE content IS NOT NULL
-          AND LENGTH(content) >= :min_len
-        ORDER BY RANDOM()
-        LIMIT :limit
-    """
+        WHERE id IN ({placeholders})
+        """
     with sqlite3.connect(db_path) as conn:
-        rows = conn.execute(query, {"min_len": min_content_length, "limit": limit}).fetchall()
+        rows = conn.execute(query, random_ids).fetchall()
 
     if not rows:
         raise ValueError(f"No feed items found in {db_path} matching the filter criteria.")
 
     # Combine title + content so the model sees both signals
-    corpus = [f"{title}\n\n{content}" for title, content in rows]
-    print(f"Loaded {len(corpus)} documents from {db_path}.")
+    corpus = []
+    corpus_characters = 0
+    for title, content in rows:
+        title_content = f"{title}\n\n{content}"
+        corpus_characters += len(title_content)
+        corpus.append(title_content)
+    print(f"Loaded {len(corpus)} documents from {db_path}; Total {corpus_characters} characters.")
     return corpus
 
 
@@ -63,21 +81,26 @@ def main():
     parser.add_argument(
         "--save-embeddings",
         action="store_true",
+        default=True,
         help="Save computed embeddings to disk for reuse.",
     )
     parser.add_argument(
-        "--use-saved-embeddings",
-        action="store_true",
-        help="Load embeddings from disk instead of recomputing them.",
+        "--path-saved-embeddings",
+        type=str,
+        required=False,
+        help="Path to file with previously computed embeddings.",
     )
     args = parser.parse_args()
 
     corpus = load_feed_items(args.db, args.limit, args.min_content_length)
 
+    use_saved_embeddings = args.path_saved_embeddings is not None
+
     tm = TopicGPT(
         api_key=args.api_key,
         n_topics=args.n_topics,
-        use_saved_embeddings=args.use_saved_embeddings,
+        use_saved_embeddings=use_saved_embeddings,
+        path_saved_embeddings=args.path_saved_embeddings,
     )
 
     tm.fit(corpus)

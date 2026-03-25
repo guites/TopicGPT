@@ -60,6 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description="Run TopicGPT on a sample of blog posts.")
     parser.add_argument("--db", required=True, help="Path to the SQLite database file.")
     parser.add_argument("--api-key", required=True, help="OpenAI API key.")
+    parser.add_argument("--embedding-model", required=False, default="text-embedding-3-small", help="OpenAI embedding model")
     parser.add_argument(
         "--limit",
         type=int,
@@ -101,6 +102,7 @@ def main():
         n_topics=args.n_topics,
         use_saved_embeddings=use_saved_embeddings,
         path_saved_embeddings=args.path_saved_embeddings,
+        embedding_model=args.embedding_model
     )
 
     try:

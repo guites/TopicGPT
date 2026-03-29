@@ -26,7 +26,7 @@ except:
 basic_model_instruction = """You are a helpful assistant. 
 You are excellent at inferring information about topics discovered via topic modelling using information retrieval. 
 You summarize information intelligently. 
-You use the functions you are provided with if applicable.
+You use the tools you are provided with if applicable.
 You make sure that everything you output is strictly based on the provided text. If you cite documents, give their indices. 
 You always explicitly say if you don't find any useful information!
 You only say that something is contained in the corpus if you are very sure about it!"""
@@ -466,45 +466,42 @@ class TopicPrompting:
             }
             ]
         for _ in range(n_tries):
-            try: 
-                response_message = self.client.chat.completions.create(model = self.openai_prompting_model,
-                messages = messages,
-                functions = [self.function_descriptions["knn_search"]],
-                function_call = "auto")["choices"][0]["message"]
+            try:
+                response_message = self.client.chat.completions.create(
+                    model=self.openai_prompting_model,
+                    messages=messages,
+                    tools=[{"type": "function", "function": self.function_descriptions["knn_search"]}],
+                    tool_choice="auto"
+                ).choices[0].message
 
-                # Step 2: check if GPT wanted to call a function
-                function_call = response_message.get("function_call")
-                if function_call is not None:
-                    #print("GPT wants to the call the function: ", function_call)
-                    # Step 3: call the function
-                    # Note: the JSON response may not always be valid; be sure to handle errors
-
-                    function_name = function_call["name"]
+                # Step 2: check if the model wanted to call a tool
+                tool_calls = response_message.tool_calls
+                if tool_calls:
+                    tool_call = tool_calls[0]
+                    function_name = tool_call.function.name
                     function_to_call = self.functionNames2Functions[function_name]
-                    function_args = json.loads(function_call["arguments"])
+                    function_args = json.loads(tool_call.function.arguments)
                     if topic_index is not None:
                         function_args["topic_index"] = topic_index
                     function_response = function_to_call(**function_args)
                     function_response_json = function_response[0]
                     function_response_return_output = function_response[1]
 
-
-
-                    # Step 4: send the info on the function call and function response to GPT
+                    # Step 4: send the info on the tool call and tool response to the model
                     messages.append(response_message)  # extend conversation with assistant's reply
-
 
                     messages.append(
                         {
-                            "role": "function",
-                            "name": function_name,
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
                             "content": function_response_json,
                         }
-                    )  # extend conversation with function response
+                    )  # extend conversation with tool response
 
-                    #print(messages)
-                    second_response = self.client.chat.completions.create(model=self.openai_prompting_model,
-                    messages=messages)  # get a new response from GPT where it can see the function response
+                    second_response = self.client.chat.completions.create(
+                        model=self.openai_prompting_model,
+                        messages=messages
+                    )  # get a new response from the model where it can see the tool response
             except (TypeError, ValueError, openai.APIError, openai.APIConnectionError) as error:
                 print("Error occured: ", error)
                 print("Trying again...")
@@ -552,17 +549,17 @@ class TopicPrompting:
             }
             ]
         for _ in range(n_tries):
-            try: 
-                response_message = self.client.chat.completions.create(model = self.openai_prompting_model,
-                messages = messages)["choices"][0]["message"]
+            try:
+                response_message = self.client.chat.completions.create(
+                    model=self.openai_prompting_model,
+                    messages=messages
+                ).choices[0].message
 
             except (TypeError, ValueError, openai.APIError, openai.APIConnectionError) as error:
                 print("Error occured: ", error)
                 print("Trying again...")
 
-
-
-        response_text = response_message["content"]
+        response_text = response_message.content
         # find integer number in response text
         try:
             match = re.search(r'(-?\d+)', response_text)
@@ -1229,41 +1226,43 @@ class TopicPrompting:
             }
             ]
 
-        functions = [self.function_descriptions[key] for key in self.function_descriptions.keys()]
+        tools = [{"type": "function", "function": desc} for desc in self.function_descriptions.values()]
         for _ in range(n_tries):
-            try: 
-                response_message = self.client.chat.completions.create(model = self.openai_prompting_model,
-                messages = messages,
-                functions = functions,
-                function_call = "auto").choices[0].message
+            try:
+                response_message = self.client.chat.completions.create(
+                    model=self.openai_prompting_model,
+                    messages=messages,
+                    tools=tools,
+                    tool_choice="auto"
+                ).choices[0].message
 
-                # Step 2: check if GPT wanted to call a function
-                function_call = response_message.function_call
-                if function_call is not None:
-                    print("GPT wants to the call the function: ", function_call)
-                    # Step 3: call the function
-                    # Note: the JSON response may not always be valid; be sure to handle errors
-
-                    function_name = function_call.name
+                # Step 2: check if the model wanted to call a tool
+                tool_calls = response_message.tool_calls
+                if tool_calls:
+                    tool_call = tool_calls[0]
+                    print("Model wants to call the tool: ", tool_call)
+                    function_name = tool_call.function.name
                     function_to_call = self.functionNames2Functions[function_name]
-                    function_args = json.loads(function_call.arguments)
+                    function_args = json.loads(tool_call.function.arguments)
                     function_response = function_to_call(**function_args)
                     function_response_json = function_response[0]
                     function_response_return_output = function_response[1]
 
-                    # Step 4: send the info on the function call and function response to GPT
+                    # Step 4: send the info on the tool call and tool response to the model
                     messages.append(response_message)  # extend conversation with assistant's reply
 
                     messages.append(
                         {
-                            "role": "function",
-                            "name": function_name,
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
                             "content": function_response_json,
                         }
-                    )  # extend conversation with function response
+                    )  # extend conversation with tool response
 
-                    second_response = self.client.chat.completions.create(model=self.openai_prompting_model,
-                    messages=messages)  # get a new response from GPT where it can see the function response
+                    second_response = self.client.chat.completions.create(
+                        model=self.openai_prompting_model,
+                        messages=messages
+                    )  # get a new response from the model where it can see the tool response
             except (TypeError, ValueError, openai.APIError, openai.APIConnectionError) as error:
                 print("Error occured: ", error)
                 print("Trying again...")

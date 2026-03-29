@@ -105,6 +105,8 @@ def main():
         embedding_model=args.embedding_model
     )
 
+    print(str(tm))
+
     try:
         tm.fit(corpus)
     except Exception as e:

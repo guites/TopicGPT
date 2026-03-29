@@ -124,7 +124,8 @@ class ExtractTopWords:
             list[str]: List of words in the corpus sorted alphabetically.
         """
 
-        stopwords = set(nltk.corpus.stopwords.words('english'))
+        # TODO: stopword language should be a function parameter
+        stopwords = set(nltk.corpus.stopwords.words('portuguese'))
         
         word_counter = collections.Counter()
         doc_frequency = collections.defaultdict(set)
@@ -307,7 +308,8 @@ class ExtractTopWords:
         for i, label in tqdm(enumerate(np.unique(labels)), desc="Computing word-topic matrix", total=len(np.unique(labels))):
             topic_docs = corpus_arr[labels == label]
             topic_doc_string = " ".join(topic_docs)
-            topic_doc_words = word_tokenize(topic_doc_string)
+            # TODO: language should be a parameter
+            topic_doc_words = word_tokenize(topic_doc_string, language="portuguese")
             topic_doc_counter = Counter(topic_doc_words)
 
             word_topic_mat[:, i] = np.array([topic_doc_counter.get(word, 0) for word in vocab])

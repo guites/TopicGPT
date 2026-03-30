@@ -161,12 +161,13 @@ class TopicGPT:
 
         return self.document_embeddings, self.vocab_embeddings
     
-    def extract_topics(self, corpus: list[str]) -> list[Topic]:
+    def extract_topics(self, corpus: list[str], document_ids: list = None) -> list[Topic]:
         """
         Extracts topics from the given corpus.
 
         Args:
             corpus (list[str]): List of strings to process, where each element represents a document.
+            document_ids (list, optional): List of external identifiers parallel to corpus (e.g. database IDs).
 
         Returns:
             list[Topic]: A list of Topic objects representing the extracted topics.
@@ -174,9 +175,9 @@ class TopicGPT:
 
         assert self.document_embeddings is not None and self.vocab_embeddings is not None, "You need to compute the embeddings first."
 
-        if self.vocab is None: 
+        if self.vocab is None:
             self.vocab = self.extractor.compute_corpus_vocab(self.corpus, **self.compute_vocab_hyperparams)
-        
+
         self.topic_lis = TopicRepresentation.extract_topics_no_new_vocab_computation(
             corpus = corpus,
             vocab = self.vocab,
@@ -185,7 +186,8 @@ class TopicGPT:
             vocab_embeddings = self.vocab_embeddings,
             n_topwords = self.n_topwords,
             topword_extraction_methods = self.topword_extraction_methods,
-            consider_outliers = True
+            consider_outliers = True,
+            document_ids = document_ids
         )
 
         return self.topic_lis
@@ -220,24 +222,19 @@ class TopicGPT:
 
         return self.topic_lis
     
-    def fit(self, corpus: list[str], verbose: bool = True):
+    def fit(self, corpus: list[str], verbose: bool = True, document_ids: list[int]|None = None):
         """
         Compute embeddings if necessary, extract topics, and describe them.
 
         Args:
             corpus (list[str]): List of strings to embed, where each element represents a document.
             verbose (bool, optional): Whether to print the progress and details of the process.
+            document_ids (list, optional): List of external identifiers parallel to corpus (e.g. database IDs) for cross-referencing after topic assignment.
         """
 
-        self.corpus = corpus 
-        
-        # remove empty documents
-        len_before_removing = len(self.corpus)
-        while '' in self.corpus:
-            corpus.remove('')
-        len_after_removing = len(self.corpus)
-        if verbose:
-            print("Removed " + str(len_before_removing - len_after_removing) + " empty documents.")
+        self.corpus = corpus
+        self.document_ids = document_ids
+
 
         if self.vocab_embeddings is None:
             if verbose:
@@ -256,7 +253,7 @@ class TopicGPT:
             print('Embeddings already computed')
         if verbose: 
             print("Extracting topics...")
-        self.topic_lis = self.extract_topics(corpus = self.corpus)
+        self.topic_lis = self.extract_topics(corpus = self.corpus, document_ids=self.document_ids)
 
         if verbose:
             print("Describing topics...")

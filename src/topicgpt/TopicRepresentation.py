@@ -18,18 +18,19 @@ class Topic:
     class to represent a topic and all its attributes
     """
 
-    def __init__(self, 
-             topic_idx: str, 
-             documents: list[str], 
+    def __init__(self,
+             topic_idx: str,
+             documents: list[str],
              words: dict[str, int],
-             centroid_hd: np.ndarray = None, 
+             centroid_hd: np.ndarray = None,
              centroid_ld: np.ndarray = None,
              document_embeddings_hd: np.ndarray = None,
              document_embeddings_ld: np.ndarray = None,
              document_embedding_similarity: np.ndarray = None,
              umap_mapper: umap.UMAP = None,
              top_words: dict[str, list[str]] = None,
-             top_word_scores: dict[str, list[float]] = None
+             top_word_scores: dict[str, list[float]] = None,
+             document_ids: list = None
              ) -> None:
         """
         Represents a topic and all its attributes.
@@ -46,6 +47,7 @@ class Topic:
             umap_mapper (umap.UMAP, optional): UMAP mapper object to map from high-dimensional space to low-dimensional space.
             top_words (dict[str, list[str]], optional): Dictionary of top words in the topic according to different metrics.
             top_word_scores (dict[str, list[float]], optional): Dictionary of how representative the top words are according to different metrics.
+            document_ids (list, optional): List of external identifiers (e.g. database IDs) parallel to documents, for cross-referencing after topic assignment.
         """
 
         # do some checks on the input
@@ -57,6 +59,7 @@ class Topic:
 
         self.topic_idx = topic_idx
         self.documents = documents
+        self.document_ids = document_ids
         self.words = words
         self.centroid_hd = centroid_hd
         self.centroid_ld = centroid_ld
@@ -260,7 +263,7 @@ def extract_topics(corpus: list[str], document_embeddings: np.ndarray, clusterer
     return topics
 
 @staticmethod
-def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str], document_embeddings: np.ndarray, clusterer: Clustering_and_DimRed, vocab_embeddings: np.ndarray, n_topwords: int = 2000, topword_extraction_methods: list[str] = ["tfidf", "cosine_similarity"], consider_outliers: bool = False) -> list[Topic]:
+def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str], document_embeddings: np.ndarray, clusterer: Clustering_and_DimRed, vocab_embeddings: np.ndarray, n_topwords: int = 2000, topword_extraction_methods: list[str] = ["tfidf", "cosine_similarity"], consider_outliers: bool = False, document_ids: list[int]|None = None) -> list[Topic]:
     """
     Extracts topics from the given corpus using the provided clusterer object on the document embeddings. 
     This version does not compute the vocabulary of the corpus and instead uses the provided vocabulary.
@@ -275,6 +278,7 @@ def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str],
         topword_extraction_methods (list[str], optional): List of methods to extract top-words from the topics. 
             Can contain "tfidf" and "cosine_similarity" (default is ["tfidf", "cosine_similarity"]).
         consider_outliers (bool, optional): Whether to consider outliers during topic extraction (default is False).
+        document_ids (list[int], optional): List of external identifiers related to the corpus being processed 
 
     Returns:
         list[Topic]: List of Topic objects representing the extracted topics.
@@ -310,22 +314,36 @@ def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str],
     if "tfidf" in topword_extraction_methods:
         tfidf_topwords, tfidf_dict = extractor.extract_topwords_tfidf(word_topic_mat = word_topic_mat, vocab = vocab, labels = labels, top_n_words = n_topwords)  # extract the top-words according to tfidf
     if "cosine_similarity" in topword_extraction_methods:
-        cosine_topwords, cosine_dict = extractor.extract_topwords_centroid_similarity(word_topic_mat = word_topic_mat, vocab = vocab, vocab_embedding_dict = vocab_embeddings, centroid_dict= dim_red_centroid_dict, umap_mapper = umap_mapper, top_n_words = n_topwords, reduce_vocab_embeddings = True, reduce_centroid_embeddings = False, consider_outliers = True)
+        cosine_topwords, cosine_dict = extractor.extract_topwords_centroid_similarity(
+            word_topic_mat = word_topic_mat,
+            vocab = vocab,
+            vocab_embedding_dict = vocab_embeddings,
+            centroid_dict= dim_red_centroid_dict,
+            umap_mapper = umap_mapper,
+            top_n_words = n_topwords,
+            reduce_vocab_embeddings = True,
+            reduce_centroid_embeddings = False,
+            consider_outliers = True
+        )
                                                                                            
     topics = []
     for i, label in enumerate(np.unique(labels)):
         if label < -0.5: # dont include outliers
             continue
         topic_idx = f"{label}"
-        documents = [doc for j, doc in enumerate(corpus) if labels[j] == label]
+        mask = [labels[j] == label for j in range(len(corpus))]
+        documents = [doc for j, doc in enumerate(corpus) if mask[j]]
+        topic_document_ids = [document_ids[j] for j in range(len(corpus)) if mask[j]] if document_ids is not None else None
         embeddings_hd = document_embeddings[labels == label]
         embeddings_ld = dim_red_embeddings[labels == label]
         centroid_hd = centroid_dict[label]
         centroid_ld = dim_red_centroids[label]
-        
+
         centroid_similarity = np.dot(embeddings_ld, centroid_ld)/(np.linalg.norm(embeddings_ld, axis = 1)*np.linalg.norm(centroid_ld))
         similarity_sorting = np.argsort(centroid_similarity)[::-1]
         documents = [documents[i] for i in similarity_sorting]
+        if topic_document_ids is not None:
+            topic_document_ids = [topic_document_ids[i] for i in similarity_sorting]
         embeddings_hd = embeddings_hd[similarity_sorting]
         embeddings_ld = embeddings_ld[similarity_sorting]
 
@@ -353,12 +371,13 @@ def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str],
                         document_embeddings_ld = embeddings_ld,
                         document_embedding_similarity = centroid_similarity,
                         umap_mapper = umap_mapper,
-                        top_words = top_words, 
-                        top_word_scores = top_word_scores
+                        top_words = top_words,
+                        top_word_scores = top_word_scores,
+                        document_ids = topic_document_ids
                         )
-                      
+
         topics.append(topic)
-    
+
     return topics
 
 @staticmethod

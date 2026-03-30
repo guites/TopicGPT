@@ -1,8 +1,5 @@
 """
 Generate topics from a sample of blog posts stored in a SQLite database.
-
-Usage:
-    python blog_topics.py --db path/to/your.db --api-key sk-... [options]
 """
 
 import argparse
@@ -11,13 +8,13 @@ import random
 import os
 import sys
 import uuid
+from datetime import date, datetime
 
 from topicgpt.TopicGPT import TopicGPT
 
-
-def load_feed_items(db_path: str, limit: int, min_content_length: int) -> tuple[list[int],list[str]]:
+def load_feed_items_more_recent_than(db_path: str, min_content_length: int, cutoff_date: date) -> tuple[list[int],list[str]]:
     """
-    Load a sample of feed items from the database.
+    Load all feed items from the database that have a published_at >= cutoff_date
 
     Combines title and content into a single document string.
     Filters out items with missing or very short content.
@@ -25,28 +22,15 @@ def load_feed_items(db_path: str, limit: int, min_content_length: int) -> tuple[
     Returns:
         tuple: list of document ids from database, list of combined documents
     """
-    random.seed(42)
-    random_prep = """
-        SELECT id FROM feed_items WHERE content IS NOT NULL AND LENGTH(content) >= :min_len
-    """
-
-
-    with sqlite3.connect(db_path) as conn:
-        rows = conn.execute(random_prep, {"min_len": min_content_length}).fetchall()
-    if not rows:
-        raise ValueError(f"No feed item ids found in {db_path} matching the filter criteria.")
-    ids = [row[0] for row in rows]
-
-    random_ids = random.sample(ids, limit)
-    placeholders = ', '.join(['?'] * len(random_ids))
-
-    query = f"""
+    query = """
         SELECT id, title, content
         FROM feed_items
-        WHERE id IN ({placeholders})
+        WHERE published_at >= :cutoff_date AND
+        content IS NOT NULL
+        AND LENGTH(content) >= :min_len
         """
     with sqlite3.connect(db_path) as conn:
-        rows = conn.execute(query, random_ids).fetchall()
+        rows = conn.execute(query, {"min_len": min_content_length, "cutoff_date": cutoff_date.isoformat()}).fetchall()
 
     if not rows:
         raise ValueError(f"No feed items found in {db_path} matching the filter criteria.")
@@ -68,10 +52,10 @@ def main():
     parser = argparse.ArgumentParser(description="Run TopicGPT on a sample of blog posts.")
     parser.add_argument("--db", required=True, help="Path to the SQLite database file.")
     parser.add_argument(
-        "--limit",
-        type=int,
-        default=2000,
-        help="Number of feed items to sample (default: 2000). Minimum recommended: 1000.",
+        "--cutoff-date",
+        type=str,
+        required=True,
+        help="Cutoff date for the oldest post publication date. Format YYYY-MM-DD.",
     )
     parser.add_argument(
         "--min-content-length",
@@ -87,9 +71,18 @@ def main():
     )
     args = parser.parse_args()
 
-    document_ids, corpus = load_feed_items(args.db, args.limit, args.min_content_length)
+    try:
+        cutoff_date = datetime.strptime(args.cutoff_date, "%Y-%m-%d").date()
+    except ValueError as e:
+        print(f"Incorrect value for cutoff_date: {str(e)}")
+        sys.exit(1)
+
+    document_ids, corpus = load_feed_items_more_recent_than(args.db, args.min_content_length, cutoff_date)
 
     use_saved_embeddings = args.path_saved_embeddings is not None
+
+    if not use_saved_embeddings:
+        print("Embeddings are going to be saved after generation.")
 
     try:
         api_key = os.environ["OPENAI_API_KEY"]

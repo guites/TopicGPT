@@ -3,7 +3,8 @@
 ## Entity: ChromaEmbeddingSourceConfig
 
 **Purpose**: Describes how TopicGPT connects a corpus to a local ChromaDB
-collection that stores precomputed document embeddings.
+collection that stores precomputed document embeddings. This entity does not
+apply to vocabulary embeddings in this feature.
 
 **Fields**:
 - `source_type`: fixed identifier for the embedding source; must resolve to
@@ -69,6 +70,26 @@ TopicGPT’s clustering pipeline and later topic operations.
 - `pending -> ready` when all batches are written
 - `ready -> released` when cleanup occurs after the run or object disposal
 
+## Entity: VocabularyEmbeddingSet
+
+**Purpose**: Represents the existing in-memory mapping from corpus vocabulary
+terms to embedding vectors used for centroid-similarity top-word extraction.
+
+**Fields**:
+- `vocab_terms`: sorted unique vocabulary terms derived from the filtered corpus
+- `embedding_dict`: mapping from vocabulary term to embedding vector
+- `embedding_dimension`
+- `source_type`: fixed to `openai_in_memory` for this feature
+
+**Validation Rules**:
+- every `vocab_term` must have exactly one embedding vector
+- all vectors must share the same dimension
+- `embedding_dict.keys()` must match `vocab_terms`
+
+**State Transitions**:
+- `pending -> ready` when vocabulary embeddings are computed or supplied
+- `ready -> released` when the TopicGPT instance is discarded
+
 ## Entity: TopicDocumentView
 
 **Purpose**: Replaces per-topic embedding duplication with a lightweight view of
@@ -99,6 +120,7 @@ embeddings, pickle embeddings, or a Chroma-backed source.
 - `embedding_source`
 - `coverage_report`
 - `embedding_matrix`
+- `vocabulary_embeddings`
 - `labels`
 - `umap_mapper`
 - `status`: `initialized`, `validated`, `materialized`, `clustered`,
@@ -115,7 +137,9 @@ embeddings, pickle embeddings, or a Chroma-backed source.
 
 - `ChromaEmbeddingSourceConfig` produces one `EmbeddingCoverageReport`
 - `ChromaEmbeddingSourceConfig` materializes one `DiskBackedEmbeddingMatrix`
+- `VocabularyEmbeddingSet` remains independent from `ChromaEmbeddingSourceConfig`
 - `DiskBackedEmbeddingMatrix` is shared by one `AnalysisRun`
+- `VocabularyEmbeddingSet` is shared by one `AnalysisRun`
 - `AnalysisRun` produces many `TopicDocumentView` records
 - `TopicDocumentView` entries reference rows in the shared
   `DiskBackedEmbeddingMatrix`

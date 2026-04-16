@@ -4,7 +4,8 @@
 
 Run TopicGPT against a corpus whose precomputed document embeddings are stored
 in a local ChromaDB collection, while preserving the existing topic extraction,
-description, visualization, and prompting workflows.
+description, visualization, and prompting workflows. Vocabulary embeddings stay
+on the existing OpenAI/in-memory workflow in this feature.
 
 ## Prerequisites
 
@@ -16,6 +17,9 @@ description, visualization, and prompting workflows.
    - optional metadata and optional stored document text
 4. Prepare the TopicGPT corpus in the same logical order as the `document_ids`
    list you will pass to the library.
+5. Keep the existing vocabulary-embedding path available, since top-word
+   extraction still relies on the current OpenAI/in-memory vocabulary
+   embeddings.
 
 ## Example Flow
 
@@ -56,7 +60,9 @@ tm.visualize_clusters()
    embedding with a consistent dimension.
 2. TopicGPT materializes the validated embeddings into a disk-backed working
    matrix in batches instead of requiring one all-in-memory load.
-3. TopicGPT clusters and describes topics across the full validated corpus.
+3. TopicGPT computes or accepts vocabulary embeddings through the existing
+   workflow, then clusters and describes topics across the full validated
+   corpus.
 4. Topic prompting and topic mutation workflows continue to work after the fit.
 
 ## Failure Cases To Verify

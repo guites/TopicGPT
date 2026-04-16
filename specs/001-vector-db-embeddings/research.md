@@ -48,6 +48,22 @@ resident in RAM at once.
 - Load Chroma results into a normal in-memory `np.ndarray`: rejected because it
   does not satisfy the feature’s large-corpus memory goal.
 
+## Decision: Keep vocabulary embeddings on the existing OpenAI/in-memory path
+
+**Rationale**: TopicGPT computes vocabulary embeddings from the filtered corpus
+vocabulary and uses them for centroid-similarity top-word extraction. The
+clarified scope of this feature is document-scale memory pressure, not a second
+storage migration for vocabulary embeddings. Keeping vocab embeddings on the
+current path preserves existing top-word behavior and avoids coupling a
+different-sized data flow to the new Chroma integration.
+
+**Alternatives considered**:
+- Store vocabulary embeddings in ChromaDB too: rejected because the clarified
+  feature scope limits ChromaDB support to document embeddings.
+- Support both in-memory and Chroma-backed vocabulary embeddings now: rejected
+  because it adds public API and validation complexity without addressing the
+  core large-corpus bottleneck.
+
 ## Decision: Avoid duplicating full document embeddings inside each Topic object after clustering
 
 **Rationale**: Even if ingestion is disk-backed, the current topic-construction
@@ -74,5 +90,5 @@ source, not a replacement for direct arrays or saved pickle embeddings.
 - Deprecate pickle immediately: rejected because existing users already rely on
   it and the feature request only adds a new source.
 - Route vocabulary embeddings through ChromaDB in the same feature: rejected
-  because the current request is about document-embedding scale, not vocabulary
-  storage.
+  because the clarified request is about document-embedding scale, not
+  vocabulary-storage migration.

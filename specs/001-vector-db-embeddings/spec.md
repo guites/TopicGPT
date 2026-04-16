@@ -5,6 +5,12 @@
 **Status**: Draft  
 **Input**: User description: "The current implementation requires that all computed embeddings be loaded into memory at the same time (see TopicGPT.py::254); This makes this framework impractional for large datasets that cannot be held in RAM. As an user, I want to be able to load pre computed embeddings from a local vector database instead of a .pickle file, and I want my analysis to consider all vectors, even if they can't all be held in memory at the same time."
 
+## Clarifications
+
+### Session 2026-04-16
+
+- Q: For this feature, should vocab embeddings remain on the current OpenAI/in-memory workflow, or should they also be moved into the new large-dataset storage design? → A: Keep vocab embeddings on the current OpenAI/in-memory workflow for this feature.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Analyze Large Corpora From Local Storage (Priority: P1)
@@ -126,6 +132,9 @@ verify that TopicGPT stops with a clear explanation of the specific issue.
 - **FR-009**: TopicGPT MUST keep existing topic-analysis outputs available to
   users after a successful run, including topic extraction and topic inspection
   based on the full analyzed corpus.
+- **FR-010**: TopicGPT MUST limit the ChromaDB-backed storage workflow in this
+  feature to document embeddings; vocabulary embeddings remain on the existing
+  OpenAI/in-memory path.
 
 ### Compatibility & Integration Requirements *(mandatory)*
 
@@ -139,6 +148,9 @@ verify that TopicGPT stops with a clear explanation of the specific issue.
 - Provider-specific authentication and configuration for LLM calls remain
   separate from the new document-embedding source selection so users can reuse
   local embeddings without changing provider setup expectations.
+- Vocabulary embeddings remain on the existing OpenAI-based computation and
+  in-memory usage path for this feature; only document embeddings move to the
+  local vector-database storage workflow.
 - For the same corpus, same stored embeddings, and same analysis settings, the
   feature MUST produce equivalent corpus coverage and stable analysis behavior
   regardless of how embeddings are partitioned during processing, within the
@@ -178,7 +190,7 @@ verify that TopicGPT stops with a clear explanation of the specific issue.
 - Users can identify or derive a stable mapping between each corpus document and
   its stored embedding record.
 - The initial scope covers document embeddings stored in a local vector
-  database; vocabulary-embedding behavior remains on the existing workflow
+  database; vocabulary embeddings remain on the existing OpenAI/in-memory workflow
   unless the user supplies a compatible alternative through already supported
   inputs.
 - The local vector database is reachable from the machine running TopicGPT and

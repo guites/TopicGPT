@@ -4,6 +4,8 @@
 
 Define the public library surface needed to support ChromaDB-backed document
 embeddings without breaking existing direct-array and pickle-based workflows.
+Vocabulary embeddings remain on the existing OpenAI/in-memory path and are not
+part of the ChromaDB contract in this feature.
 
 ## Constructor Contract
 
@@ -29,6 +31,13 @@ embeddings without breaking existing direct-array and pickle-based workflows.
 - `include_documents`
 - `working_directory`
 
+## Existing Inputs Explicitly Unchanged
+
+- `vocab_embeddings`
+- `compute_vocab_hyperparams`
+- current OpenAI/Azure configuration used for prompting and vocabulary
+  embedding computation
+
 ## Behavioral Contract
 
 ### `fit(corpus, verbose=True)`
@@ -40,6 +49,9 @@ embeddings without breaking existing direct-array and pickle-based workflows.
   duplicated, invalid, or dimensionally inconsistent in the Chroma collection
 - MUST analyze the full validated corpus even when embeddings are materialized
   from ChromaDB in batches
+- MUST continue to compute or accept vocabulary embeddings through the existing
+  OpenAI/in-memory path without requiring ChromaDB configuration for vocab
+  terms
 - MUST preserve the existing topic extraction and topic description outputs for
   successful runs
 
@@ -86,4 +98,6 @@ The public workflow MUST surface user-actionable errors for:
   to configure ChromaDB
 - Existing users who rely on `use_saved_embeddings=True` and pickle files MUST
   retain their current workflow
+- Existing users who provide `vocab_embeddings` directly MUST retain that
+  workflow unchanged
 - OpenAI/Azure prompting configuration remains unchanged by the ChromaDB option

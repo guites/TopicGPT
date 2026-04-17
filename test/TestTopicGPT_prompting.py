@@ -18,17 +18,31 @@ import openai
 import pickle
 
 import unittest
+from unittest.mock import patch
 
 from src.topicgpt.TopicRepresentation import Topic
 
 from src.topicgpt.Clustering import Clustering_and_DimRed
 from src.topicgpt.TopwordEnhancement import TopwordEnhancement
 from src.topicgpt.TopicPrompting import TopicPrompting
+from test.fixtures.chromadb_embeddings import (
+    DummyEnhancer,
+    FakeChromaClient,
+    FakeOpenAIClient,
+    sample_chroma_records,
+    sample_clusterer,
+    sample_corpus,
+    sample_document_ids,
+    sample_vocab_embeddings,
+)
 
 
 # TODO: The 'openai.organization' option isn't read in the client API. You will need to pass it when you instantiate the client, e.g. 'OpenAI(organization=os.environ.get('OPENAI_ORG'))'
 # openai.organization = os.environ.get('OPENAI_ORG')
 
+DATA_AVAILABLE = os.path.exists("Data/SavedTopicRepresentations/TopicGpt_20ng.pkl") or os.path.exists("../Data/SavedTopicRepresentations/TopicGpt_20ng.pkl")
+
+@unittest.skipUnless(DATA_AVAILABLE, "requires external Data fixtures")
 class TestTopicGPT_prompting(unittest.TestCase):
     """
     This class is used to mainly test the prompting functionality of the TopicGPT class.
@@ -471,6 +485,54 @@ class TestTopicGPT_prompting(unittest.TestCase):
 
                 self.assertTrue(type(answer) == str)
                 self.assertTrue(type(function_result) == dict) 
+
+
+class TestTopicGPTChromaPrompting(unittest.TestCase):
+    def setUp(self):
+        self.topicgpt = TopicGPT(
+            api_key="test-key",
+            n_topics=2,
+            embedding_source="chromadb",
+            document_ids=sample_document_ids(),
+            chromadb_config={
+                "persist_directory": "/tmp/fake-chroma",
+                "collection_name": "topicgpt-test",
+            },
+            vocab_embeddings=sample_vocab_embeddings(),
+            clusterer=sample_clusterer(),
+            enhancer=DummyEnhancer(),
+            use_saved_embeddings=False,
+        )
+        with patch(
+            "topicgpt.ChromaEmbeddingSource.ChromaEmbeddingSource._create_client",
+            return_value=FakeChromaClient(sample_chroma_records()),
+        ):
+            self.topicgpt.fit(sample_corpus(), verbose=False)
+
+        self.topicgpt.topic_prompting.client = FakeOpenAIClient([1.0, 0.0, 0.2])
+
+    def tearDown(self):
+        self.topicgpt.close()
+
+    def test_visualize_clusters_after_chromadb_fit(self):
+        self.topicgpt.visualize_clusters()
+        self.assertIsNotNone(self.topicgpt.clusterer.last_visualize)
+        self.assertEqual(
+            len(self.topicgpt.clusterer.last_visualize["texts"]),
+            4,
+        )
+
+    def test_knn_search_uses_lazy_topic_embeddings(self):
+        docs, indices = self.topicgpt.topic_prompting.knn_search(0, "apple", k=2)
+        self.assertEqual(len(docs), 2)
+        self.assertEqual(len(indices), 2)
+        self.assertTrue(any("apple" in doc for doc in docs))
+
+    def test_topic_operations_work_after_chromadb_fit(self):
+        combined_topics = self.topicgpt.topic_prompting.combine_topics([0, 1], inplace=False)
+        self.assertEqual(len(combined_topics), 1)
+        self.assertTrue(isinstance(combined_topics[0], Topic))
+        self.assertEqual(combined_topics[0].document_embeddings_hd.shape, (4, 3))
 
 if __name__ == "__main__":
    unittest.main()

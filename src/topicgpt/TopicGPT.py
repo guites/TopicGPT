@@ -1,18 +1,24 @@
-import numpy as np
 import os
 import pickle
-# make sure the import works even if the package has not been installed and just the files are used
+
+import numpy as np
+
+from topicgpt.ChromaEmbeddingSource import (
+    ChromaEmbeddingSource,
+    ChromaEmbeddingValidationError,
+)
 from topicgpt.Clustering import Clustering_and_DimRed
+from topicgpt.Client import Client
+from topicgpt.EmbeddingStore import EmbeddingStore
 from topicgpt.ExtractTopWords import ExtractTopWords
-from topicgpt.TopwordEnhancement import TopwordEnhancement
 from topicgpt.GetEmbeddingsOpenAI import GetEmbeddingsOpenAI
 from topicgpt.TopicPrompting import TopicPrompting
 from topicgpt.TopicRepresentation import Topic
-from topicgpt.Client import Client
+from topicgpt.TopwordEnhancement import TopwordEnhancement
 import topicgpt.TopicRepresentation as TopicRepresentation
 
 
-embeddings_path= "SavedEmbeddings/embeddings.pkl" #global variable for the path to the embeddings
+embeddings_path = "SavedEmbeddings/embeddings.pkl"
 
 class TopicGPT:
     """
@@ -39,7 +45,10 @@ class TopicGPT:
              compute_vocab_hyperparams: dict = {},
              enhancer: TopwordEnhancement = None,
              topic_prompting: TopicPrompting = None,
-             verbose: bool = True) -> None:
+             verbose: bool = True,
+             embedding_source: str = None,
+             document_ids: list[str] = None,
+             chromadb_config: dict = None) -> None:
         
         """
         Initializes the main class for conducting topic modeling with TopicGPT.
@@ -65,10 +74,6 @@ class TopicGPT:
             topic_prompting (TopicPrompting, optional): Topic prompting object for formulating prompts. Find the class in the "TopicPrompting/TopicPrompting.py" folder. If None, a topic prompting object with default parameters is used. If an openai model is specified here, it will overwrite the openai_prompting_model argument for topic description.
             verbose (bool, optional): Whether to print detailed information about the process. This can be overridden by arguments in passed objects.
         """
-        
-
-
-        # Do some checks on the input arguments
         assert api_key is not None, "You need to provide an OpenAI API key."
         assert n_topics is None or n_topics > 0, "The number of topics needs to be a positive integer."
         assert max_number_of_tokens > 0, "The maximum number of tokens needs to be a positive integer."
@@ -77,10 +82,10 @@ class TopicGPT:
         assert n_topwords_description > 0, "The number of top words for the topic description needs to be a positive integer."
         assert len(topword_extraction_methods) > 0, "You need to provide at least one topword extraction method."
         assert n_topwords_description <= n_topwords, "The number of top words for the topic description needs to be smaller or equal to the number of top words."
+        for elem in topword_extraction_methods:
+            assert elem in ["tfidf", "cosine_similarity", "topword_enhancement"], "Invalid topword extraction method. Valid methods are 'tfidf', 'cosine_similarity', and 'topword_enhancement'."
 
         self.client = Client(api_key = api_key, azure_endpoint = azure_endpoint)
-
-
         self.n_topics = n_topics
         self.openai_prompting_model = openai_prompting_model
         self.max_number_of_tokens = max_number_of_tokens
@@ -94,22 +99,23 @@ class TopicGPT:
         self.n_topwords = n_topwords
         self.n_topwords_description = n_topwords_description
         self.topword_extraction_methods = topword_extraction_methods
-        self.compute_vocab_hyperparams = compute_vocab_hyperparams
+        self.compute_vocab_hyperparams = dict(compute_vocab_hyperparams)
         self.enhancer = enhancer
-        self.topic_prompting = topic_prompting	
+        self.topic_prompting = topic_prompting
         self.use_saved_embeddings = use_saved_embeddings
+        self.path_saved_embeddings = path_saved_embeddings
         self.verbose = verbose
+        self.document_ids = document_ids
+        self.chromadb_config = dict(chromadb_config or {})
+        self.embedding_source = self._normalize_embedding_source(embedding_source)
+        self.document_embedding_store = None
+        self.coverage_report = None
+        self.filtered_document_ids = None
+        self.topic_lis = []
+        self.vocab = None
 
         self.compute_vocab_hyperparams["verbose"] = self.verbose
-        
-        # if embeddings have already been downloaded to the folder SavedEmbeddings, then load them
-        if self.use_saved_embeddings and os.path.exists(path_saved_embeddings):
-            with open(path_saved_embeddings, "rb") as f:
-                self.document_embeddings, self.vocab_embeddings = pickle.load(f)
 
-        for elem in topword_extraction_methods:
-            assert elem in ["tfidf", "cosine_similarity", "topword_enhancement"], "Invalid topword extraction method. Valid methods are 'tfidf', 'cosine_similarity', and 'topword_enhancement'."
-        
         if clusterer is None:
             self.clusterer = Clustering_and_DimRed(number_clusters_hdbscan = self.n_topics, verbose = self.verbose)
         else:
@@ -122,11 +128,22 @@ class TopicGPT:
             self.topic_prompting = TopicPrompting(topic_lis = [], client = self.client, openai_prompting_model = self.openai_prompting_model,  max_context_length_promting = 16000, enhancer = self.enhancer, openai_embedding_model = self.embedding_model, max_context_length_embedding = self.max_number_of_tokens_embedding, corpus_instruction = corpus_instruction)
         
         self.extractor = ExtractTopWords()
+        if (
+            self.embedding_source in ["pickle", "compute"]
+            and self.use_saved_embeddings
+            and os.path.exists(self.path_saved_embeddings)
+            and self.document_embeddings is None
+        ):
+            self._load_saved_embeddings(self.path_saved_embeddings)
+
+        if self.document_embeddings is not None and self.embedding_source != "chromadb":
+            self._ensure_embedding_store(self.document_embeddings, self.embedding_source)
     
     def __repr__(self) -> str:
         repr = "TopicGPT object with the following parameters:\n"
         repr += "-"*150 + "\n"
         repr += "n_topics: " + str(self.n_topics) + "\n"
+        repr += "embedding_source: " + str(self.embedding_source) + "\n"
         repr += "openai_prompting_model: " + self.openai_prompting_model + "\n"
         repr += "max_number_of_tokens: " + str(self.max_number_of_tokens) + "\n"
         repr += "corpus_instruction: " + self.corpus_instruction + "\n"
@@ -141,6 +158,90 @@ class TopicGPT:
 
         return repr
 
+    def _normalize_embedding_source(self, embedding_source: str | None) -> str:
+        if embedding_source is None:
+            if self.chromadb_config or self.document_ids is not None:
+                return "chromadb"
+            if self.document_embeddings is not None:
+                return "direct"
+            if self.use_saved_embeddings:
+                return "pickle"
+            return "compute"
+
+        normalized = embedding_source.lower()
+        if normalized not in ["compute", "pickle", "chromadb", "direct"]:
+            raise ValueError("embedding_source must be one of 'compute', 'pickle', 'chromadb', or 'direct'.")
+        return normalized
+
+    def _load_saved_embeddings(self, path: str) -> None:
+        with open(path, "rb") as handle:
+            payload = pickle.load(handle)
+
+        if isinstance(payload, dict):
+            self.document_embeddings = payload.get("document_embeddings")
+            self.vocab_embeddings = payload.get("vocab_embeddings")
+        else:
+            self.document_embeddings, self.vocab_embeddings = payload
+
+    def _ensure_embedding_store(self, embeddings, source_type: str) -> None:
+        self.document_embedding_store = EmbeddingStore.from_array(
+            embeddings,
+            source_type = source_type,
+            document_ids = self.filtered_document_ids or self.document_ids,
+        )
+        self.document_embeddings = self.document_embedding_store.matrix
+
+    def _filter_corpus_and_ids(self, corpus: list[str], document_ids: list[str] = None) -> tuple[list[str], list[str] | None]:
+        filtered_corpus = []
+        filtered_ids = [] if document_ids is not None else None
+
+        if document_ids is not None and len(document_ids) != len(corpus):
+            raise ValueError("document_ids must have the same length as the input corpus before empty documents are removed.")
+
+        for idx, document in enumerate(corpus):
+            if document == "":
+                continue
+            filtered_corpus.append(document)
+            if filtered_ids is not None:
+                filtered_ids.append(document_ids[idx])
+
+        return filtered_corpus, filtered_ids
+
+    def _load_chromadb_embeddings(self) -> None:
+        if not self.filtered_document_ids:
+            raise ChromaEmbeddingValidationError("document_ids are required for embedding_source='chromadb'.")
+
+        persist_directory = self.chromadb_config.get("persist_directory")
+        collection_name = self.chromadb_config.get("collection_name")
+        if not persist_directory or not collection_name:
+            raise ChromaEmbeddingValidationError("chromadb_config must include persist_directory and collection_name.")
+
+        source = ChromaEmbeddingSource(
+            persist_directory = persist_directory,
+            collection_name = collection_name,
+            batch_size = int(self.chromadb_config.get("batch_size", 1000)),
+            include_documents = bool(self.chromadb_config.get("include_documents", False)),
+            working_directory = self.chromadb_config.get("working_directory"),
+        )
+        self.coverage_report, self.document_embedding_store = source.materialize_embeddings(self.filtered_document_ids)
+
+        if self.coverage_report.status != "valid" or self.document_embedding_store is None:
+            raise ChromaEmbeddingValidationError(
+                "ChromaDB validation failed: "
+                f"missing_ids={self.coverage_report.missing_ids}, "
+                f"duplicate_ids={self.coverage_report.duplicate_ids}, "
+                f"invalid_dimension_ids={self.coverage_report.invalid_dimension_ids}, "
+                f"invalid_value_ids={self.coverage_report.invalid_value_ids}"
+            )
+
+        self.document_embeddings = self.document_embedding_store.matrix
+
+    def _compute_vocab_embeddings(self) -> None:
+        if self.vocab is None:
+            self.vocab = self.extractor.compute_corpus_vocab(self.corpus, **self.compute_vocab_hyperparams)
+        if self.vocab_embeddings is None:
+            self.vocab_embeddings = self.extractor.embed_vocab_openAI(self.client, self.vocab, embedder = self.embedder)
+
     def compute_embeddings(self, corpus: list[str]) -> tuple[np.ndarray, dict[str, np.ndarray]]:
         """
         Computes document and vocabulary embeddings for the given corpus.
@@ -154,10 +255,14 @@ class TopicGPT:
                 - vocab_embeddings (dict[str, np.ndarray]): Vocabulary embeddings for the corpus, provided as a dictionary where keys are words and values are embeddings.
         """
 
-        
-        self.document_embeddings = self.embedder.get_embeddings(corpus)["embeddings"]
+        if self.document_embeddings is None:
+            self.document_embeddings = self.embedder.get_embeddings(corpus)["embeddings"]
+            self._ensure_embedding_store(self.document_embeddings, self.embedding_source)
 
-        self.vocab_embeddings = self.extractor.embed_vocab_openAI(self.client, self.vocab, embedder = self.embedder)
+        if self.vocab is None:
+            self.vocab = self.extractor.compute_corpus_vocab(self.corpus, **self.compute_vocab_hyperparams)
+        if self.vocab_embeddings is None:
+            self.vocab_embeddings = self.extractor.embed_vocab_openAI(self.client, self.vocab, embedder = self.embedder)
 
         return self.document_embeddings, self.vocab_embeddings
     
@@ -185,7 +290,9 @@ class TopicGPT:
             vocab_embeddings = self.vocab_embeddings,
             n_topwords = self.n_topwords,
             topword_extraction_methods = self.topword_extraction_methods,
-            consider_outliers = True
+            consider_outliers = True,
+            document_embedding_store = self.document_embedding_store,
+            document_ids = self.filtered_document_ids,
         )
 
         return self.topic_lis
@@ -229,12 +336,12 @@ class TopicGPT:
             verbose (bool, optional): Whether to print the progress and details of the process.
         """
 
-        self.corpus = corpus 
-        
-        # remove empty documents
-        len_before_removing = len(self.corpus)
-        while '' in self.corpus:
-            corpus.remove('')
+        self.corpus, self.filtered_document_ids = self._filter_corpus_and_ids(
+            list(corpus),
+            self.document_ids,
+        )
+
+        len_before_removing = len(corpus)
         len_after_removing = len(self.corpus)
         if verbose:
             print("Removed " + str(len_before_removing - len_after_removing) + " empty documents.")
@@ -248,12 +355,21 @@ class TopicGPT:
             print('Vocab already computed')
             self.vocab = list(self.vocab_embeddings.keys())
 
-        if self.vocab_embeddings is None or self.document_embeddings is None:  
+        if self.embedding_source == "chromadb":
+            if verbose:
+                print("Loading document embeddings from ChromaDB...")
+            self._load_chromadb_embeddings()
+            if self.vocab_embeddings is None:
+                if verbose:
+                    print("Computing vocabulary embeddings...")
+                self._compute_vocab_embeddings()
+        elif self.vocab_embeddings is None or self.document_embeddings is None:
             if verbose:
                 print("Computing embeddings...")
             self.compute_embeddings(corpus = self.corpus)
         else:
             print('Embeddings already computed')
+            self._ensure_embedding_store(self.document_embeddings, self.embedding_source)
         if verbose: 
             print("Extracting topics...")
         self.topic_lis = self.extract_topics(corpus = self.corpus)
@@ -368,11 +484,30 @@ class TopicGPT:
 
         assert self.document_embeddings is not None and self.vocab_embeddings is not None, "You need to compute the embeddings first."
 
-        # create dictionary if it doesn't exist yet 
-        if not os.path.exists("SavedEmbeddings"):
-            os.makedirs("SavedEmbeddings")
+        output_dir = os.path.dirname(path)
+        if output_dir:
+            os.makedirs(output_dir, exist_ok=True)
 
+        payload = {
+            "document_embeddings": (
+                self.document_embedding_store.to_numpy(copy = True)
+                if self.document_embedding_store is not None
+                else np.asarray(self.document_embeddings)
+            ),
+            "vocab_embeddings": self.vocab_embeddings,
+            "embedding_source": self.embedding_source,
+        }
 
         with open(path, "wb") as f:
-            pickle.dump([self.document_embeddings, self.vocab_embeddings], f)
+            pickle.dump(payload, f)
 
+    def close(self) -> None:
+        if self.document_embedding_store is not None and self.document_embedding_store.source_type == "chromadb":
+            self.document_embedding_store.release(remove_file = True)
+            self.document_embedding_store = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass

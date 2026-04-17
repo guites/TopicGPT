@@ -9,14 +9,28 @@ import openai
 import pickle
 
 import unittest
+from unittest.mock import patch
 
 from topicgpt.TopicRepresentation import Topic
+from topicgpt.ChromaEmbeddingSource import ChromaEmbeddingValidationError
 
 from topicgpt.Clustering import Clustering_and_DimRed
 from topicgpt.TopwordEnhancement import TopwordEnhancement
 from topicgpt.TopicPrompting import TopicPrompting
 from topicgpt.TopicGPT import TopicGPT
+from test.fixtures.chromadb_embeddings import (
+    DummyEnhancer,
+    FakeChromaClient,
+    sample_chroma_records,
+    sample_clusterer,
+    sample_corpus,
+    sample_document_ids,
+    sample_vocab_embeddings,
+)
 
+DATA_AVAILABLE = os.path.exists("../../Data/Emebeddings/embeddings_20ng_raw.pkl")
+
+@unittest.skipUnless(DATA_AVAILABLE, "requires external Data fixtures")
 class TestTopicGPT_init_and_fit(unittest.TestCase):
     """
     Test the init and fit functions of the TopicGPT class
@@ -164,3 +178,54 @@ class TestTopicGPT_init_and_fit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTopicGPTChromaPackageInitAndFit(unittest.TestCase):
+    def test_package_import_path_supports_chromadb_fit(self):
+        topicgpt = TopicGPT(
+            api_key="test-key",
+            n_topics=2,
+            embedding_source="chromadb",
+            document_ids=sample_document_ids(),
+            chromadb_config={
+                "persist_directory": "/tmp/fake-chroma",
+                "collection_name": "topicgpt-test",
+            },
+            vocab_embeddings=sample_vocab_embeddings(),
+            clusterer=sample_clusterer(),
+            enhancer=DummyEnhancer(),
+            use_saved_embeddings=False,
+        )
+        with patch(
+            "topicgpt.ChromaEmbeddingSource.ChromaEmbeddingSource._create_client",
+            return_value=FakeChromaClient(sample_chroma_records()),
+        ):
+            topicgpt.fit(sample_corpus(), verbose=False)
+
+        self.assertEqual(len(topicgpt.topic_lis), 2)
+        self.assertEqual(topicgpt.document_embeddings.shape, (4, 3))
+        topicgpt.close()
+
+    def test_package_import_path_surfaces_chromadb_validation_errors(self):
+        topicgpt = TopicGPT(
+            api_key="test-key",
+            n_topics=2,
+            embedding_source="chromadb",
+            document_ids=sample_document_ids(),
+            chromadb_config={
+                "persist_directory": "/tmp/fake-chroma",
+                "collection_name": "topicgpt-test",
+            },
+            vocab_embeddings=sample_vocab_embeddings(),
+            clusterer=sample_clusterer(),
+            enhancer=DummyEnhancer(),
+            use_saved_embeddings=False,
+        )
+        broken_records = sample_chroma_records()
+        broken_records["doc-c"] = broken_records["doc-c"][:2]
+        with patch(
+            "topicgpt.ChromaEmbeddingSource.ChromaEmbeddingSource._create_client",
+            return_value=FakeChromaClient(broken_records),
+        ):
+            with self.assertRaises(ChromaEmbeddingValidationError):
+                topicgpt.fit(sample_corpus(), verbose=False)

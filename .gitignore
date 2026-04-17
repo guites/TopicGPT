@@ -1,8 +1,13 @@
 Data/
 __pycache__/
+*.pyc
 Embeddings/
 t.ipynb
 dist/
 *.egg-info/
 SavedEmbeddings/
 examples_test/
+.venv/
+venv/
+.pytest_cache/
+*.tmp

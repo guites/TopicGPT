@@ -24,6 +24,7 @@ setup(
         'tiktoken',
         'tokenizers',
         'tqdm',
+        'chromadb',
         'umap-learn',
         'umap-learn[plot]'
         ],
@@ -46,4 +47,3 @@ setup(
         "Operating System :: Microsoft :: Windows",
     ]
 )
-

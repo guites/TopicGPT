@@ -4,9 +4,13 @@ import hdbscan
 import matplotlib.pyplot as plt
 import pandas as pd
 import plotly.express as px
-import umap.plot
 from copy import deepcopy
 from sklearn.cluster import AgglomerativeClustering
+
+try:
+    import umap.plot
+except ImportError:  # pragma: no cover - optional plotting dependency
+    umap.plot = None
 
 from typing import Tuple
 

@@ -26,6 +26,10 @@ class Topic:
              centroid_ld: np.ndarray = None,
              document_embeddings_hd: np.ndarray = None,
              document_embeddings_ld: np.ndarray = None,
+             document_embeddings_hd_source = None,
+             document_embeddings_ld_source = None,
+             document_row_indices: np.ndarray = None,
+             document_ids: list[str] = None,
              document_embedding_similarity: np.ndarray = None,
              umap_mapper: umap.UMAP = None,
              top_words: dict[str, list[str]] = None,
@@ -50,9 +54,36 @@ class Topic:
 
         # do some checks on the input
 
-        assert len(documents) == len(document_embeddings_hd) == len(document_embeddings_ld) == len(document_embedding_similarity), "documents, document_embeddings_hd, document_embeddings_ld and document_embedding_similarity must have the same length"
         assert len(documents) > 0, "documents must not be empty"
         assert len(words) > 0, "words must not be empty"
+
+        if document_row_indices is None:
+            if document_embeddings_hd is not None:
+                document_row_indices = np.arange(len(document_embeddings_hd))
+            elif document_embeddings_hd_source is not None:
+                document_row_indices = np.arange(len(documents))
+            else:
+                raise AssertionError(
+                    "document embeddings or a shared embedding source must be provided"
+                )
+
+        document_row_indices = np.asarray(document_row_indices, dtype=int)
+
+        assert len(documents) == len(document_row_indices), (
+            "documents and document_row_indices must have the same length"
+        )
+        if document_embeddings_hd is not None:
+            assert len(documents) == len(document_embeddings_hd), (
+                "documents and document_embeddings_hd must have the same length"
+            )
+        if document_embeddings_ld is not None:
+            assert len(documents) == len(document_embeddings_ld), (
+                "documents and document_embeddings_ld must have the same length"
+            )
+        if document_embedding_similarity is not None:
+            assert len(documents) == len(document_embedding_similarity), (
+                "documents and document_embedding_similarity must have the same length"
+            )
 
 
         self.topic_idx = topic_idx
@@ -60,14 +91,43 @@ class Topic:
         self.words = words
         self.centroid_hd = centroid_hd
         self.centroid_ld = centroid_ld
-        self.document_embeddings_hd = document_embeddings_hd
-        self.document_embeddings_ld = document_embeddings_ld
+        self._document_embeddings_hd = document_embeddings_hd
+        self._document_embeddings_ld = document_embeddings_ld
+        self._document_embeddings_hd_source = document_embeddings_hd_source
+        self._document_embeddings_ld_source = document_embeddings_ld_source
+        self.document_row_indices = document_row_indices
+        self.document_ids = document_ids
         self.document_embedding_similarity = document_embedding_similarity
         self.umap_mapper = umap_mapper
         self.top_words = top_words
         self.top_word_scores = top_word_scores
 
         self.topic_name = None # initialize the name of the topic as none
+        self.topic_description = None
+
+    @property
+    def document_embeddings_hd(self) -> np.ndarray:
+        if self._document_embeddings_hd is not None:
+            return self._document_embeddings_hd
+        if self._document_embeddings_hd_source is None:
+            return None
+        return np.asarray(self._document_embeddings_hd_source[self.document_row_indices])
+
+    @document_embeddings_hd.setter
+    def document_embeddings_hd(self, value: np.ndarray) -> None:
+        self._document_embeddings_hd = value
+
+    @property
+    def document_embeddings_ld(self) -> np.ndarray:
+        if self._document_embeddings_ld is not None:
+            return self._document_embeddings_ld
+        if self._document_embeddings_ld_source is None:
+            return None
+        return np.asarray(self._document_embeddings_ld_source[self.document_row_indices])
+
+    @document_embeddings_ld.setter
+    def document_embeddings_ld(self, value: np.ndarray) -> None:
+        self._document_embeddings_ld = value
 
     def __str__(self) -> str:
 
@@ -258,7 +318,7 @@ def extract_topics(corpus: list[str], document_embeddings: np.ndarray, clusterer
     return topics
 
 @staticmethod
-def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str], document_embeddings: np.ndarray, clusterer: Clustering_and_DimRed, vocab_embeddings: np.ndarray, n_topwords: int = 2000, topword_extraction_methods: list[str] = ["tfidf", "cosine_similarity"], consider_outliers: bool = False) -> list[Topic]:
+def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str], document_embeddings: np.ndarray, clusterer: Clustering_and_DimRed, vocab_embeddings: np.ndarray, n_topwords: int = 2000, topword_extraction_methods: list[str] = ["tfidf", "cosine_similarity"], consider_outliers: bool = False, document_embedding_store = None, document_ids: list[str] = None) -> list[Topic]:
     """
     Extracts topics from the given corpus using the provided clusterer object on the document embeddings. 
     This version does not compute the vocabulary of the corpus and instead uses the provided vocabulary.
@@ -313,17 +373,20 @@ def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str],
         if label < -0.5: # dont include outliers
             continue
         topic_idx = f"{label}"
-        documents = [doc for j, doc in enumerate(corpus) if labels[j] == label]
-        embeddings_hd = document_embeddings[labels == label]
-        embeddings_ld = dim_red_embeddings[labels == label]
+        topic_row_indices = np.where(labels == label)[0]
+        documents = [corpus[j] for j in topic_row_indices]
+        embeddings_ld = dim_red_embeddings[topic_row_indices]
         centroid_hd = centroid_dict[label]
         centroid_ld = dim_red_centroids[label]
         
         centroid_similarity = np.dot(embeddings_ld, centroid_ld)/(np.linalg.norm(embeddings_ld, axis = 1)*np.linalg.norm(centroid_ld))
         similarity_sorting = np.argsort(centroid_similarity)[::-1]
         documents = [documents[i] for i in similarity_sorting]
-        embeddings_hd = embeddings_hd[similarity_sorting]
-        embeddings_ld = embeddings_ld[similarity_sorting]
+        topic_row_indices = topic_row_indices[similarity_sorting]
+        centroid_similarity = centroid_similarity[similarity_sorting]
+        topic_document_ids = None
+        if document_ids is not None:
+            topic_document_ids = [document_ids[i] for i in topic_row_indices]
 
         try:
             if type(cosine_topwords[label]) == dict:
@@ -345,8 +408,12 @@ def extract_topics_no_new_vocab_computation(corpus: list[str], vocab: list[str],
                         words = vocab,
                         centroid_hd = centroid_hd,
                         centroid_ld = centroid_ld,
-                        document_embeddings_hd = embeddings_hd,
-                        document_embeddings_ld = embeddings_ld,
+                        document_embeddings_hd = None if document_embedding_store is not None else np.asarray(document_embeddings)[topic_row_indices],
+                        document_embeddings_ld = None,
+                        document_embeddings_hd_source = document_embedding_store.matrix if document_embedding_store is not None else document_embeddings,
+                        document_embeddings_ld_source = dim_red_embeddings,
+                        document_row_indices = topic_row_indices,
+                        document_ids = topic_document_ids,
                         document_embedding_similarity = centroid_similarity,
                         umap_mapper = umap_mapper,
                         top_words = top_words, 
@@ -387,7 +454,7 @@ def extract_and_describe_topics(corpus: list[str], document_embeddings: np.ndarr
     return topics
 
 @staticmethod
-def extract_topics_labels_vocab(corpus: list[str], document_embeddings_hd: np.ndarray, document_embeddings_ld: np.ndarray, labels: np.ndarray, umap_mapper: umap.UMAP, vocab_embeddings: np.ndarray, vocab: list[str] = None, n_topwords: int = 2000, topword_extraction_methods: list[str] = ["tfidf", "cosine_similarity"]) -> list[Topic]:
+def extract_topics_labels_vocab(corpus: list[str], document_embeddings_hd: np.ndarray, document_embeddings_ld: np.ndarray, labels: np.ndarray, umap_mapper: umap.UMAP, vocab_embeddings: np.ndarray, vocab: list[str] = None, n_topwords: int = 2000, topword_extraction_methods: list[str] = ["tfidf", "cosine_similarity"], document_ids: list[str] = None) -> list[Topic]:
     """
     Extracts topics from the given corpus using the provided labels that indicate the topics (no -1 for outliers). Vocabulary is already computed.
 
@@ -439,17 +506,20 @@ def extract_topics_labels_vocab(corpus: list[str], document_embeddings_hd: np.nd
         if label < -0.5: # dont include outliers
             continue
         topic_idx = f"{label}"
-        documents = [doc for j, doc in enumerate(corpus) if labels[j] == label]
-        embeddings_hd = document_embeddings_hd[labels == label]
-        embeddings_ld = document_embeddings_ld[labels == label]
+        topic_row_indices = np.where(labels == label)[0]
+        documents = [corpus[j] for j in topic_row_indices]
+        embeddings_ld = document_embeddings_ld[topic_row_indices]
         centroid_hd = centroid_dict[label]
         centroid_ld = dim_red_centroids[label]
         
         centroid_similarity = np.dot(embeddings_ld, centroid_ld)/(np.linalg.norm(embeddings_ld, axis = 1)*np.linalg.norm(centroid_ld))
         similarity_sorting = np.argsort(centroid_similarity)[::-1]
         documents = [documents[i] for i in similarity_sorting]
-        embeddings_hd = embeddings_hd[similarity_sorting]
-        embeddings_ld = embeddings_ld[similarity_sorting]
+        topic_row_indices = topic_row_indices[similarity_sorting]
+        centroid_similarity = centroid_similarity[similarity_sorting]
+        topic_document_ids = None
+        if document_ids is not None:
+            topic_document_ids = [document_ids[i] for i in topic_row_indices]
 
         if type(cosine_topwords[label]) == dict:
             cosine_topwords[label] = cosine_topwords[label][0]
@@ -467,8 +537,12 @@ def extract_topics_labels_vocab(corpus: list[str], document_embeddings_hd: np.nd
                         words = vocab,
                         centroid_hd = centroid_hd,
                         centroid_ld = centroid_ld,
-                        document_embeddings_hd = embeddings_hd,
-                        document_embeddings_ld = embeddings_ld,
+                        document_embeddings_hd = None,
+                        document_embeddings_ld = None,
+                        document_embeddings_hd_source = document_embeddings_hd,
+                        document_embeddings_ld_source = document_embeddings_ld,
+                        document_row_indices = topic_row_indices,
+                        document_ids = topic_document_ids,
                         document_embedding_similarity = centroid_similarity,
                         umap_mapper = umap_mapper,
                         top_words = top_words, 
@@ -661,4 +735,3 @@ def describe_and_name_topics(
         topic.set_topic_description(topic_description)
         
     return topics
-
